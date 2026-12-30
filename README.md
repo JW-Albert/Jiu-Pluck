@@ -1,185 +1,90 @@
-# Jiu-Pluck - 大學生揪出門平台
+# Jiu-Pluck
 
-一個支援私人揪團和公開活動的大學生社交平台，整合課表、行事曆和 Discord 通知功能。
+給想約同學出門的大學生：填好課表就能看到自己的空堂，用邀請碼開私人房間揪團投票，或建立公開活動讓其他人報名。後端是 FastAPI 與 SQLite，前端是 React 與 TypeScript。
 
-## 功能特色
-
-- **使用者認證**：JWT 認證、Email 驗證
-- **私人房間**：建立房間，邀請朋友一起揪團
-- **公開活動**：瀏覽和報名公開活動
-- **課表管理**：管理個人課表，自動計算空堂時間
-- **行事曆同步**：支援 Google Calendar 和 Apple Calendar (CalDAV)
-- **Discord 通知**：房間活動自動推送到 Discord
-
-## 技術棧
-
-### Backend
-- Python 3.11+
-- FastAPI
-- SQLite + SQLAlchemy + Alembic
-- JWT 認證
-- Pydantic 資料驗證
-
-### Frontend
-- React 18 + TypeScript
-- Vite
-- Tailwind CSS
-- React Query
-- React Router
+> 目前是原型。私人房間、投票與課表可以使用；行事曆同步尚未實作，公開活動列表有已知錯誤，見[限制](#限制)。
 
 ## 快速開始
 
-### 使用啟動腳本（推薦）
+需要 Python 3.11 以上與 Node.js。先建立設定檔：
 
-**Linux/Mac:**
 ```bash
-./run.sh
-```
-
-腳本會自動：
-- 建立並啟動 Python 虛擬環境
-- 安裝所有依賴
-- 啟動 Backend (http://localhost:8000)
-- 啟動 Frontend (http://localhost:5173)
-
-### 手動啟動
-
-#### Backend
-
-1. 進入 backend 目錄：
-```bash
-cd backend
-```
-
-2. 建立虛擬環境：
-```bash
-python -m venv venv
-source venv/bin/activate
-```
-
-3. 安裝依賴：
-```bash
-pip install -r requirements.txt
-```
-
-4. 複製環境變數範例檔案：
-```bash
+git clone https://github.com/JW-Albert/Jiu-Pluck.git && cd Jiu-Pluck
 cp ENV/.env.example ENV/.env
 ```
 
-5. 編輯 `ENV/.env` 檔案（在專案根目錄），設定必要的環境變數（至少設定 `APP_SECRET_KEY`）
+編輯 `ENV/.env`：把 `APP_SECRET_KEY` 換成隨機字串，並把 `SMTP_HOST` 改成空值。`SMTP_HOST` 為空時不會寄信，驗證碼直接印在後端的終端機。
 
-6. 啟動伺服器：
+啟動後端：
+
 ```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+cd backend && python3 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-或使用提供的腳本：
+在另一個終端機啟動前端：
+
 ```bash
-python run.py
+cd frontend && npm install && npm run dev
 ```
 
-#### Frontend
+開啟 <http://localhost:5173> 註冊。在 Apple Silicon 的 Mac 上，後端會因缺少 `greenlet` 而無法啟動，請先執行 `pip install greenlet`。
 
-1. 進入 frontend 目錄：
-```bash
-cd frontend
+以模擬資料測試：在 Python 3.11 上以 FastAPI 測試用戶端走過註冊、驗證、登入、建立與加入房間、投票、公開活動與空堂查詢；前端已完成 `npm run build`。瀏覽器畫面、真實寄信、Discord 通知與部署腳本尚未驗證。
+
+## 架構
+
+```mermaid
+flowchart LR
+    B[瀏覽器<br/>React] -->|/api，由 Vite 代理| R[backend/app/api<br/>路由]
+    R --> V[backend/app/services<br/>業務邏輯]
+    V --> D[(SQLite)]
+    V -->|驗證碼| M[SMTP 或終端機]
+    V -->|新活動、投票| W[Discord Webhook]
 ```
 
-2. 安裝依賴：
-```bash
-npm install
-```
+| 目錄 | 用途 |
+| --- | --- |
+| `backend/app/` | API、資料模型與業務邏輯 |
+| `frontend/src/` | 頁面、元件與 API 用戶端 |
+| `ENV/` | 環境變數範本與實際設定 |
+| `boot/` | 正式環境啟動腳本與 systemd 服務 |
 
-3. 啟動開發伺服器：
-```bash
-npm run dev
-```
+## 關鍵設計決策
 
-前端將在 http://localhost:5173 運行，並自動代理 API 請求到後端。
+**用 Email 驗證碼登入，不設密碼**
+- 問題：揪團工具使用頻率低，密碼容易忘記，也多一份保管責任。
+- 選擇：登入時產生 6 位數驗證碼，10 分鐘內有效且只能用一次；登入後以 JWT 維持狀態。
+- 代價：正式環境必須有可用的 SMTP，寄信失敗就無法登入。
 
-### 生產環境部署
+**私人活動用投票，公開活動用報名**
+- 問題：熟人之間要先喬時間，陌生人的活動則是時間已定、只需確認人數。
+- 選擇：私人活動隸屬於房間，成員回覆 yes、no 或 maybe；公開活動有固定時間，使用者加入或退出。
+- 代價：兩種活動共用一張資料表，部分欄位只對其中一種有意義。
 
-**Linux/Mac:**
-```bash
-./deploy.sh
-```
+**課表模板需經管理員審核**
+- 問題：各校節次時間不同，全部由開發者維護並不實際。
+- 選擇：使用者可提交模板，管理員核准後才公開；沒有選模板時採用內建的八節時間。
+- 代價：需要有人處理審核。
 
-部署腳本會：
-- 安裝所有依賴
-- 建置 Frontend 生產版本
+## 限制
 
-## 專案結構
+- **公開活動列表：** 只要存在任何公開活動，一般使用者開啟列表就會得到 500，因為回應缺少必要欄位。管理員走另一段程式，不經過這個查詢。
+- **行事曆：** Google Calendar 尚未實作；Apple Calendar 只會加密保存憑證，不會測試連線。兩者都不會同步任何活動。
+- **候選時間：** 後端支援私人活動的多個候選時間，但前端沒有輸入欄位，送出的一律是空清單。
+- **Discord：** 只在房間有新活動或投票時通知，而且 Webhook 只能透過 API 設定，沒有畫面。
+- **依學校篩選：** 公開活動的 `school` 參數沒有作用。
+- **`run.sh`：** 全新環境下會建立虛擬環境，卻不會安裝 Python 套件，請依上方步驟手動安裝。
+- **`deploy.sh` 會刪除資料庫 `backend/app.db`**，已有資料時請勿執行，見[部署說明](docs/deployment.md)。
+- 沒有自動化測試與資料庫遷移，也未經公開部署審查。
 
-```
-.
-├── ENV/
-│   ├── .env              # 環境變數檔案（在專案根目錄）
-│   └── .env.example      # 環境變數範例檔案
-├── boot/
-│   ├── start_production.sh      # 生產環境啟動腳本
-│   ├── setup_service.sh         # 開機自動啟動設定腳本
-│   └── jiu-pluck.service        # systemd service 檔案
-├── backend/
-│   ├── app/
-│   │   ├── api/          # API 路由
-│   │   ├── core/         # 核心設定（config, security, database）
-│   │   ├── models/       # SQLAlchemy 模型
-│   │   ├── schemas/      # Pydantic schemas
-│   │   ├── services/     # 業務邏輯
-│   │   └── main.py       # FastAPI 應用入口
-│   └── requirements.txt
-│
-└── frontend/
-    ├── src/
-    │   ├── api/          # API clients
-    │   ├── components/   # React 元件
-    │   ├── pages/        # 頁面元件
-    │   ├── hooks/        # Custom hooks
-    │   └── styles/       # 樣式檔案
-    ├── package.json
-    └── vite.config.ts
-```
+## 文件
 
-## 環境變數說明
+- [設定](docs/configuration.md)
+- [部署與開機啟動](docs/deployment.md)
+- [開發說明](docs/development.md)
 
-### Backend (ENV/.env)
+## 授權
 
-- `APP_SECRET_KEY`: JWT 簽章金鑰（必須）
-- `DATABASE_URL`: 資料庫連線字串
-- `ADMIN_EMAIL`: Admin 帳號 Email（建議設定，系統啟動時會自動建立，登入使用 OTP）
-- `SMTP_*`: Email 發送設定（必須，用於發送登入 OTP 和驗證碼）
-- `GOOGLE_*`: Google Calendar OAuth 設定（可選）
-
-詳細說明請參考 `ENV/.env.example`
-
-**注意**: 環境變數檔案應放在專案根目錄的 `ENV/.env`，範例檔案在 `ENV/.env.example`
-
-## 開發注意事項
-
-1. **資料庫 Migration**：目前使用 SQLAlchemy 自動建立表，後續可使用 Alembic 進行 migration 管理。
-
-2. **Google/Apple Calendar 整合**：目前為 stub 實作，需要後續補完：
-   - Google Calendar: 需要安裝 `google-auth`, `google-api-python-client` 等套件
-   - Apple Calendar: 需要安裝 `caldav` 套件
-
-3. **Email 驗證**：開發環境下，驗證碼會直接印在 console，生產環境需要設定 SMTP。
-
-4. **Discord Webhook**：需要在 Discord 伺服器建立 Webhook，並將 URL 設定到房間中。
-
-5. **開機自動啟動**：執行 `sudo ./boot/setup_service.sh` 設定 systemd 服務，服務將在開機時自動啟動。
-
-## TODO
-
-- [ ] 實作 Google Calendar OAuth 流程
-- [ ] 實作 Apple Calendar CalDAV 連線
-- [ ] 完善課表模板資料
-- [ ] 實作房間邀請機制
-- [ ] 優化前端 UI/UX
-- [ ] 加入單元測試
-- [ ] 實作 Alembic migration
-- [ ] 加入 Docker 支援
-
-## License
-
-MIT
+[MIT](LICENSE)
